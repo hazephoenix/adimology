@@ -39,14 +39,18 @@ try {
 
 // Configuration
 const SUPABASE_URL = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
-const SUPABASE_KEY = process.env.SUPABASE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_KEY;
 const MIGRATIONS_DIR = path.join(__dirname, '..', 'supabase');
 
-// Validate environment variables
+// Validate environment variables (never fall back to public NEXT_PUBLIC_SUPABASE_ANON_KEY for DDL RPC)
 if (!SUPABASE_URL || !SUPABASE_KEY) {
+  if ((process.env.CI || process.env.NETLIFY) && !SUPABASE_KEY && process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) {
+    console.warn('⚠️  Skipping migrations: SUPABASE_SERVICE_ROLE_KEY is not set (refusing to use public anon key for DDL migrations).');
+    process.exit(0);
+  }
   console.error('❌ Error: Missing required environment variables');
   console.error('   Required: SUPABASE_URL (or NEXT_PUBLIC_SUPABASE_URL)');
-  console.error('   Required: SUPABASE_KEY (or NEXT_PUBLIC_SUPABASE_ANON_KEY)');
+  console.error('   Required: SUPABASE_SERVICE_ROLE_KEY (or service-role SUPABASE_KEY)');
   process.exit(1);
 }
 
@@ -82,15 +86,19 @@ CREATE INDEX IF NOT EXISTS idx_schema_migrations_name
   ON schema_migrations(migration_name);
 
 -- Create helper function to execute raw SQL
-CREATE OR REPLACE FUNCTION exec_migration_sql(sql_query TEXT)
+CREATE OR REPLACE FUNCTION public.exec_migration_sql(sql_query TEXT)
 RETURNS void
 LANGUAGE plpgsql
 SECURITY DEFINER
+SET search_path = public
 AS $$
 BEGIN
   EXECUTE sql_query;
 END;
 $$;
+
+REVOKE ALL ON FUNCTION public.exec_migration_sql(TEXT) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.exec_migration_sql(TEXT) TO service_role;
   `;
   
   console.log('📝 Please execute the following SQL in your Supabase SQL Editor:');
